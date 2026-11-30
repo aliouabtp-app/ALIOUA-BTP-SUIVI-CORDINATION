@@ -202,7 +202,13 @@ class ProjectMembersView(APIView):
     def post(self, request, project_id):
         project = self._project(request, project_id)
         user_id = request.data.get("user_id")
-        user = get_object_or_404(models.User, pk=user_id, is_active=True)
+        email = request.data.get("email")
+        if user_id:
+            user = get_object_or_404(models.User, pk=user_id, is_active=True)
+        elif email:
+            user = get_object_or_404(models.User, email__iexact=str(email).strip(), is_active=True)
+        else:
+            return Response({"detail": "أرسل user_id أو email للموظف."}, status=400)
         group, _ = Group.objects.get_or_create(name=project_group_name(project.pk))
         group.user_set.add(user)
         models.AuditLog.objects.create(user=request.user, action="UPDATE",
