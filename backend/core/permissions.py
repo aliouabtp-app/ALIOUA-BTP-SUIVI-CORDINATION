@@ -1,6 +1,7 @@
 from django.contrib.auth.models import Group
 from django.db.models import Q
 from rest_framework.permissions import BasePermission, SAFE_METHODS
+from rest_framework.exceptions import PermissionDenied
 
 PROJECT_GROUP_PREFIX = "abtp-project-"
 
@@ -34,6 +35,41 @@ def scope_to_user_projects(queryset, user, lookup):
     if not ids:
         return queryset.none()
     return queryset.filter(**{f"{lookup}__in": ids})
+
+
+def related_project_id(obj):
+    """استخراج المشروع من أي عنصر في شجرة المشروع أو من صورة مرتبطة به."""
+    if obj is None:
+        return None
+    if hasattr(obj, "project_id") and obj.__class__.__name__ == "Project":
+        return str(obj.pk)
+    if getattr(obj, "project_id", None):
+        return str(obj.project_id)
+    for attr in ("building", "level", "space", "issue", "task"):
+        related = getattr(obj, attr, None)
+        if related is not None:
+            value = related_project_id(related)
+            if value:
+                return value
+    return None
+
+
+def assert_related_objects_accessible(user, validated_data, instance=None):
+    ids = accessible_project_ids(user)
+    if ids is None:
+        return
+    if instance is not None:
+        for field in ("project", "building", "level", "space", "issue", "task", "drawing"):
+            value = validated_data.get(field, getattr(instance, field, None))
+            project_id = related_project_id(value)
+            if project_id and project_id not in ids:
+                raise PermissionDenied("لا يمكنك إنشاء أو ربط بيانات بمشروع غير معيّن لك.")
+    else:
+        for field in ("project", "building", "level", "space", "issue", "task", "drawing"):
+            value = validated_data.get(field)
+            project_id = related_project_id(value)
+            if project_id and project_id not in ids:
+                raise PermissionDenied("لا يمكنك إنشاء أو ربط بيانات بمشروع غير معيّن لك.")
 
 
 class RolePermission(BasePermission):
