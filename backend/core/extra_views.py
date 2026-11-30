@@ -73,7 +73,7 @@ class IssuePdfExportView(APIView):
         y=height-48
         pdf.setFont("Helvetica-Bold",16); pdf.drawString(42,y,"ALIOUA BTP - SITE ISSUES REPORT"); y-=28
         pdf.setFont("Helvetica",9); pdf.drawString(42,y,"Issue register | Priority | Status | Due date"); y-=24
-        for issue in Issue.objects.select_related("space").order_by("-created_at")[:45]:
+        for issue in scope_to_user_projects(Issue.objects.select_related("space"), request.user, "space__level__building__project_id").order_by("-created_at")[:45]:
             pdf.setFont("Helvetica",8)
             meta=f"{issue.created_at:%Y-%m-%d} | {issue.priority} | {issue.status} | {issue.due_date or '-'}"
             pdf.drawString(42,y,meta)
