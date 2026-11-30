@@ -1,4 +1,6 @@
 from django.db import connection, transaction
+from django.contrib.auth.models import Group
+from django.shortcuts import get_object_or_404
 from django.utils import timezone
 from rest_framework import viewsets
 from rest_framework.exceptions import MethodNotAllowed
@@ -8,7 +10,7 @@ from rest_framework.views import APIView
 from drf_spectacular.utils import extend_schema
 from . import models
 from .serializers import *
-from .permissions import RolePermission, AdminOnlyPermission
+from .permissions import RolePermission, AdminOnlyPermission, scope_to_user_projects, project_group_name, accessible_project_ids
 from .version import APP_VERSION, clean_commit, clean_build_date
 import os
 
@@ -54,17 +56,35 @@ class AuditedViewSet(viewsets.ModelViewSet):
 class ProjectViewSet(AuditedViewSet):
     queryset=models.Project.objects.all(); serializer_class=ProjectSerializer; write_roles={"ADMIN","MANAGER"}
     search_fields=["name","client"]; filterset_fields=["status"]; ordering_fields=["name","start_date","created_at"]
+    def get_queryset(self):
+        return scope_to_user_projects(models.Project.objects.all(), self.request.user, "id")
+    def perform_create(self, serializer):
+        with transaction.atomic():
+            obj = serializer.save()
+            # منشئ المشروع يحصل على عضوية صريحة فيه؛ بقية الموظفين لا يرونه تلقائياً.
+            group, _ = Group.objects.get_or_create(name=project_group_name(obj.pk))
+            group.user_set.add(self.request.user)
+            models.AuditLog.objects.create(user=self.request.user, action="CREATE",
+                entity="Project", entity_id=str(obj.pk), payload={"fields": list(serializer.validated_data)})
 class BuildingViewSet(AuditedViewSet):
-    queryset=models.Building.objects.select_related("project"); serializer_class=BuildingSerializer; write_roles={"ADMIN","MANAGER","ENGINEER"}
+    queryset=models.Building.objects.select_related("project")
+    def get_queryset(self):
+        return scope_to_user_projects(models.Building.objects.select_related("project"), self.request.user, "project_id"); serializer_class=BuildingSerializer; write_roles={"ADMIN","MANAGER","ENGINEER"}
     search_fields=["name"]; filterset_fields=["project"]
 class LevelViewSet(AuditedViewSet):
-    queryset=models.Level.objects.select_related("building","building__project"); serializer_class=LevelSerializer; write_roles={"ADMIN","MANAGER","ENGINEER"}
+    queryset=models.Level.objects.select_related("building","building__project")
+    def get_queryset(self):
+        return scope_to_user_projects(models.Level.objects.select_related("building","building__project"), self.request.user, "building__project_id"); serializer_class=LevelSerializer; write_roles={"ADMIN","MANAGER","ENGINEER"}
     search_fields=["name"]; filterset_fields=["building"]
 class SpaceViewSet(AuditedViewSet):
-    queryset=models.Space.objects.select_related("level","level__building"); serializer_class=SpaceSerializer; write_roles={"ADMIN","MANAGER","ENGINEER"}
+    queryset=models.Space.objects.select_related("level","level__building")
+    def get_queryset(self):
+        return scope_to_user_projects(models.Space.objects.select_related("level","level__building"), self.request.user, "level__building__project_id"); serializer_class=SpaceSerializer; write_roles={"ADMIN","MANAGER","ENGINEER"}
     search_fields=["name"]; filterset_fields=["level","space_type"]
 class DrawingViewSet(AuditedViewSet):
-    queryset=models.Drawing.objects.select_related("level","uploaded_by"); serializer_class=DrawingSerializer; write_roles={"ADMIN","MANAGER","ENGINEER"}; creator_field="uploaded_by"
+    queryset=models.Drawing.objects.select_related("level","uploaded_by")
+    def get_queryset(self):
+        return scope_to_user_projects(models.Drawing.objects.select_related("level","uploaded_by"), self.request.user, "level__building__project_id"); serializer_class=DrawingSerializer; write_roles={"ADMIN","MANAGER","ENGINEER"}; creator_field="uploaded_by"
     search_fields=["title","original_filename"]; filterset_fields=["level","file_type"]
     def perform_create(self,s):
         f=s.validated_data["file"]
@@ -72,7 +92,9 @@ class DrawingViewSet(AuditedViewSet):
             o=s.save(uploaded_by=self.request.user,original_filename=f.name,file_size=f.size)
             models.AuditLog.objects.create(user=self.request.user,action="CREATE",entity="Drawing",entity_id=str(o.pk),payload={"filename":f.name})
 class IssueViewSet(AuditedViewSet):
-    queryset=models.Issue.objects.select_related("space","assignee","created_by","drawing"); serializer_class=IssueSerializer
+    queryset=models.Issue.objects.select_related("space","assignee","created_by","drawing")
+    def get_queryset(self):
+        return scope_to_user_projects(models.Issue.objects.select_related("space","assignee","created_by","drawing"), self.request.user, "space__level__building__project_id"); serializer_class=IssueSerializer
     write_roles={"ADMIN","MANAGER","ENGINEER","INSPECTOR"}; creator_field="created_by"
     search_fields=["title","description","space__name"]; filterset_fields=["status","priority","assignee","space"]; ordering_fields=["created_at","due_date","priority"]
     def perform_update(self,s):
@@ -84,11 +106,26 @@ class IssueViewSet(AuditedViewSet):
             o.save(update_fields=["closed_at","updated_at"])
             models.AuditLog.objects.create(user=self.request.user,action="UPDATE",entity="Issue",entity_id=str(o.pk),payload={"fields":list(s.validated_data)})
 class TaskViewSet(AuditedViewSet):
-    queryset=models.Task.objects.select_related("space","assignee","created_by"); serializer_class=TaskSerializer
+    queryset=models.Task.objects.select_related("space","assignee","created_by")
+    def get_queryset(self):
+        return scope_to_user_projects(models.Task.objects.select_related("space","assignee","created_by"), self.request.user, "space__level__building__project_id"); serializer_class=TaskSerializer
     write_roles={"ADMIN","MANAGER","ENGINEER"}; creator_field="created_by"
     search_fields=["name","description","space__name"]; filterset_fields=["status","assignee","space"]; ordering_fields=["due_date","progress","created_at"]
 class PhotoViewSet(AuditedViewSet):
     queryset=models.Photo.objects.select_related("issue","task","space","uploaded_by"); serializer_class=PhotoSerializer
+    def get_queryset(self):
+        ids = accessible_project_ids(self.request.user)
+        qs = models.Photo.objects.select_related("issue","task","space","uploaded_by")
+        if ids is None:
+            return qs
+        if not ids:
+            return qs.none()
+        from django.db.models import Q
+        return qs.filter(
+            Q(issue__space__level__building__project_id__in=ids) |
+            Q(task__space__level__building__project_id__in=ids) |
+            Q(space__level__building__project_id__in=ids)
+        ).distinct()
     write_roles={"ADMIN","MANAGER","ENGINEER","INSPECTOR"}; creator_field="uploaded_by"
     filterset_fields=["issue","task","space"]
     def perform_create(self,s):
@@ -112,7 +149,9 @@ class PhotoViewSet(AuditedViewSet):
             o=s.save(uploaded_by=self.request.user,image=compressed,original_filename=original.name,file_size=compressed.size)
             models.AuditLog.objects.create(user=self.request.user,action="CREATE",entity="Photo",entity_id=str(o.pk),payload={"filename":original.name,"original_size":original.size,"stored_size":compressed.size})
 class ProgressViewSet(AuditedViewSet):
-    queryset=models.Progress.objects.select_related("space","updated_by"); serializer_class=ProgressSerializer
+    queryset=models.Progress.objects.select_related("space","updated_by")
+    def get_queryset(self):
+        return scope_to_user_projects(models.Progress.objects.select_related("space","updated_by"), self.request.user, "space__level__building__project_id"); serializer_class=ProgressSerializer
     write_roles={"ADMIN","MANAGER","ENGINEER"}; creator_field="updated_by"; http_method_names=["get","post","head","options"]
     filterset_fields=["space"]; ordering_fields=["updated_at","percent"]
 class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
@@ -120,6 +159,8 @@ class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
     filterset_fields=["action","entity","user"]; ordering_fields=["timestamp"]
 class Model3DViewSet(viewsets.ReadOnlyModelViewSet):
     queryset=models.Model3D.objects.select_related("level","generated_by")
+    def get_queryset(self):
+        return scope_to_user_projects(models.Model3D.objects.select_related("level","generated_by"), self.request.user, "level__building__project_id")
     serializer_class=Model3DSerializer
     permission_classes=[IsAuthenticated]
     search_fields=["title","source_filename","level__name"]
@@ -129,3 +170,44 @@ class UserViewSet(AuditedViewSet):
     queryset=models.User.objects.all().order_by("full_name","email"); serializer_class=UserAdminSerializer; permission_classes=[AdminOnlyPermission]
     http_method_names=["get","post","put","patch","head","options"]; entity="User"
     search_fields=["email","full_name"]; filterset_fields=["role","is_active"]
+
+
+class ProjectMembersView(APIView):
+    """إدارة تعيين الموظفين إلى مشروع مستقبلي دون إضافة جداول أو تغيير قاعدة البيانات."""
+    permission_classes = [IsAuthenticated, RolePermission]
+    write_roles = {"ADMIN", "MANAGER"}
+
+    def _project(self, request, project_id):
+        return get_object_or_404(
+            scope_to_user_projects(models.Project.objects.all(), request.user, "id"),
+            pk=project_id,
+        )
+
+    def get(self, request, project_id):
+        project = self._project(request, project_id)
+        group, _ = Group.objects.get_or_create(name=project_group_name(project.pk))
+        members = group.user_set.filter(is_active=True).order_by("full_name", "email")
+        return Response([{"id": str(u.pk), "email": u.email, "full_name": u.full_name, "role": u.role}
+                         for u in members])
+
+    def post(self, request, project_id):
+        project = self._project(request, project_id)
+        user_id = request.data.get("user_id")
+        user = get_object_or_404(models.User, pk=user_id, is_active=True)
+        group, _ = Group.objects.get_or_create(name=project_group_name(project.pk))
+        group.user_set.add(user)
+        models.AuditLog.objects.create(user=request.user, action="UPDATE",
+            entity="ProjectMembership", entity_id=str(project.pk),
+            payload={"operation": "ASSIGN", "user_id": str(user.pk)})
+        return Response({"detail": "تم تعيين الموظف إلى المشروع.", "user_id": str(user.pk)}, status=200)
+
+    def delete(self, request, project_id):
+        project = self._project(request, project_id)
+        user_id = request.data.get("user_id") or request.query_params.get("user_id")
+        user = get_object_or_404(models.User, pk=user_id)
+        group, _ = Group.objects.get_or_create(name=project_group_name(project.pk))
+        group.user_set.remove(user)
+        models.AuditLog.objects.create(user=request.user, action="UPDATE",
+            entity="ProjectMembership", entity_id=str(project.pk),
+            payload={"operation": "UNASSIGN", "user_id": str(user.pk)})
+        return Response(status=204)
