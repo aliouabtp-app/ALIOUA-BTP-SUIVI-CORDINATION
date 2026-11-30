@@ -204,3 +204,76 @@ class WorkReportExportTests(TestCase):
         for kind in ("tasks", "progress"):
             self.assertEqual(client.get(f"/api/reports/{kind}.xlsx").status_code, 401)
             self.assertEqual(client.get(f"/api/reports/{kind}.pdf").status_code, 401)
+
+
+class ProjectAccessPolicyTests(TestCase):
+    def setUp(self):
+        self.client = APIClient()
+        self.admin = User.objects.create_superuser(
+            email="policy-admin@test.local", password="StrongPass123!", full_name="Policy Admin"
+        )
+        self.viewer = User.objects.create_user(
+            email="policy-viewer@test.local", password="StrongPass123!", full_name="Policy Viewer", role="VIEWER"
+        )
+        self.inspector = User.objects.create_user(
+            email="policy-inspector@test.local", password="StrongPass123!", full_name="Policy Inspector", role="INSPECTOR"
+        )
+        self.current = Project.objects.create(name="Current Company Project")
+        building = Building.objects.create(project=self.current, name="Current Building")
+        level = Level.objects.create(building=building, name="Ground")
+        self.current_space = Space.objects.create(level=level, name="Current Room")
+        self.future = Project.objects.create(name="Future Project")
+        future_building = Building.objects.create(project=self.future, name="Future Building")
+        future_level = Level.objects.create(building=future_building, name="Future Ground")
+        self.future_space = Space.objects.create(level=future_level, name="Future Room")
+
+    def test_all_active_roles_can_read_current_project(self):
+        for user in (self.viewer, self.inspector):
+            self.client.force_authenticate(user)
+            response = self.client.get("/api/projects/")
+            self.assertEqual(response.status_code, 200)
+            names = [item["name"] for item in response.data["results"]]
+            self.assertIn("Current Company Project", names)
+            self.assertNotIn("Future Project", names)
+
+    def test_future_project_is_hidden_until_explicit_assignment(self):
+        self.client.force_authenticate(self.viewer)
+        response = self.client.get(f"/api/projects/{self.future.pk}/")
+        self.assertEqual(response.status_code, 404)
+        self.client.force_authenticate(self.admin)
+        assigned = self.client.post(
+            f"/api/projects/{self.future.pk}/members/",
+            {"user_id": str(self.viewer.pk)}, format="json"
+        )
+        self.assertEqual(assigned.status_code, 200)
+        self.client.force_authenticate(self.viewer)
+        response = self.client.get(f"/api/projects/{self.future.pk}/")
+        self.assertEqual(response.status_code, 200)
+
+    def test_future_project_data_is_hidden_from_unassigned_employee(self):
+        Issue.objects.create(space=self.future_space, title="Private future issue", created_by=self.admin)
+        self.client.force_authenticate(self.viewer)
+        response = self.client.get("/api/issues/")
+        self.assertEqual(response.status_code, 200)
+        titles = [item["title"] for item in response.data["results"]]
+        self.assertNotIn("Private future issue", titles)
+
+    def test_cross_project_issue_creation_is_rejected(self):
+        self.client.force_authenticate(self.inspector)
+        response = self.client.post(
+            "/api/issues/",
+            {"space": str(self.future_space.pk), "title": "Cross project attempt"},
+            format="json",
+        )
+        self.assertEqual(response.status_code, 403)
+        self.assertFalse(Issue.objects.filter(title="Cross project attempt").exists())
+
+    def test_project_creator_is_assigned_to_new_project(self):
+        manager = User.objects.create_user(
+            email="policy-manager@test.local", password="StrongPass123!",
+            full_name="Policy Manager", role="MANAGER"
+        )
+        self.client.force_authenticate(manager)
+        response = self.client.post("/api/projects/", {"name": "Manager New Project"}, format="json")
+        self.assertEqual(response.status_code, 201)
+        self.assertTrue(self.client.get(f"/api/projects/{response.data['id']}/").status_code == 200)
