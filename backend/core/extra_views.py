@@ -10,18 +10,21 @@ from reportlab.pdfgen import canvas
 from reportlab.lib.pagesizes import A4
 import qrcode
 from .models import Project,Issue,Task,Progress,Level,Space
+from .permissions import scope_to_user_projects
 
 class DashboardView(APIView):
     permission_classes=[IsAuthenticated]
     def get(self,request):
-        issues=Issue.objects.all(); tasks=Task.objects.all()
+        issues=scope_to_user_projects(Issue.objects.all(), request.user, "space__level__building__project_id")
+        tasks=scope_to_user_projects(Task.objects.all(), request.user, "space__level__building__project_id")
+        levels=scope_to_user_projects(Level.objects.filter(building__project__is_deleted=False), request.user, "building__project_id")
         by_level=[]
-        for level in Level.objects.filter(building__project__is_deleted=False).select_related("building"):
-            ids=Space.objects.filter(level=level).values_list("id",flat=True)
-            agg=Task.objects.filter(space_id__in=ids).aggregate(avg=Avg("progress"))
+        for level in levels.select_related("building"):
+            space_ids=Space.objects.filter(level=level).values_list("id",flat=True)
+            agg=Task.objects.filter(space_id__in=space_ids).aggregate(avg=Avg("progress"))
             by_level.append({"level":level.name,"building":level.building.name,"progress":round(agg["avg"] or 0)})
         return Response({
-            "projects":Project.objects.count(),
+            "projects":scope_to_user_projects(Project.objects.all(), request.user, "id").count(),
             "issues_open":issues.exclude(status="CLOSED").count(),
             "issues_late":issues.exclude(status="CLOSED").filter(due_date__lt=__import__("django.utils.timezone",fromlist=["now"]).now().date()).count(),
             "issues_closed":issues.filter(status="CLOSED").count(),
@@ -35,7 +38,7 @@ class IssueExcelExportView(APIView):
     def get(self,request):
         wb=Workbook(); ws=wb.active; ws.title="Issues"
         ws.append(["Title","Description","Priority","Status","Space","Assignee","Due date","Created"])
-        for x in Issue.objects.select_related("space","assignee").order_by("-created_at"):
+        for x in scope_to_user_projects(Issue.objects.select_related("space","assignee"), request.user, "space__level__building__project_id").order_by("-created_at"):
             ws.append([x.title,x.description,x.priority,x.status,x.space.name,x.assignee.full_name if x.assignee else "",str(x.due_date or ""),x.created_at.strftime("%Y-%m-%d")])
         for col in ws.columns:
             letter=col[0].column_letter; ws.column_dimensions[letter].width=min(max(max(len(str(c.value or "")) for c in col)+2,12),45)
@@ -87,7 +90,7 @@ class IssuePdfExportView(APIView):
 class SpaceQrView(APIView):
     permission_classes=[IsAuthenticated]
     def get(self,request,space_id):
-        space=get_object_or_404(Space,pk=space_id)
+        space=get_object_or_404(scope_to_user_projects(Space.objects.all(), request.user, "level__building__project_id"),pk=space_id)
         payload=f"ALIOUA-BTP:SPACE:{space.id}:{space.qr_token}"
         img=qrcode.make(payload); out=BytesIO(); img.save(out,format="PNG"); out.seek(0)
         return HttpResponse(out.getvalue(),content_type="image/png")
@@ -102,14 +105,14 @@ class WorkExcelExportView(APIView):
         if report_type=="tasks":
             ws.title="Tasks"
             ws.append(["Task","Description","Space","Status","Progress %","Assignee","Due date"])
-            rows=Task.objects.select_related("space","assignee").order_by("due_date","name")
+            rows=scope_to_user_projects(Task.objects.select_related("space","assignee"), request.user, "space__level__building__project_id").order_by("due_date","name")
             for x in rows:
                 ws.append([x.name,x.description,x.space.name,x.status,x.progress,x.assignee.full_name if x.assignee else "",str(x.due_date or "")])
             filename="alioua-btp-tasks.xlsx"
         elif report_type=="progress":
             ws.title="Progress"
             ws.append(["Space","Level","Building","Progress %","Note","Updated by","Updated at"])
-            rows=Progress.objects.select_related("space__level__building","updated_by").order_by("-updated_at")
+            rows=scope_to_user_projects(Progress.objects.select_related("space__level__building","updated_by"), request.user, "space__level__building__project_id").order_by("-updated_at")
             for x in rows:
                 ws.append([x.space.name,x.space.level.name,x.space.level.building.name,x.percent,x.note,x.updated_by.full_name,x.updated_at.strftime("%Y-%m-%d %H:%M")])
             filename="alioua-btp-progress.xlsx"
