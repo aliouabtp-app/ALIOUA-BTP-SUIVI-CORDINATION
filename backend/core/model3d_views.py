@@ -8,9 +8,10 @@ from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 from rest_framework import status
 from rest_framework.exceptions import ValidationError
+from django.shortcuts import get_object_or_404
 from .models import Level, Model3D, AuditLog
 from .serializers import Model3DSerializer
-from .permissions import RolePermission
+from .permissions import RolePermission, scope_to_user_projects
 from .dxf_to_3d import generate_glb_from_dxf
 
 
@@ -31,9 +32,12 @@ class DxfModelGenerateView(APIView):
 
         level_id = request.data.get("level")
         try:
-            level = Level.objects.get(pk=level_id)
-        except (Level.DoesNotExist, ValueError, TypeError):
-            raise ValidationError({"level": "اختر طابقاً صالحاً."})
+            level = get_object_or_404(
+                scope_to_user_projects(Level.objects.all(), request.user, "building__project_id"),
+                pk=level_id,
+            )
+        except (ValueError, TypeError):
+            raise ValidationError({"level": "اختر طابقاً صالحاً ضمن مشروع متاح لك."})
 
         title = str(request.data.get("title") or Path(uploaded.name).stem).strip()[:200]
         units = str(request.data.get("units") or "MM").upper()
