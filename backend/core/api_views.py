@@ -10,7 +10,7 @@ from rest_framework.views import APIView
 from drf_spectacular.utils import extend_schema
 from . import models
 from .serializers import *
-from .permissions import RolePermission, AdminOnlyPermission, scope_to_user_projects, project_group_name, accessible_project_ids
+from .permissions import RolePermission, AdminOnlyPermission, scope_to_user_projects, project_group_name, accessible_project_ids, assert_related_objects_accessible
 from .version import APP_VERSION, clean_commit, clean_build_date
 import os
 
@@ -38,11 +38,13 @@ class AuditedViewSet(viewsets.ModelViewSet):
     permission_classes=[IsAuthenticated,RolePermission]
     write_roles=set(); entity=None; creator_field=None
     def perform_create(self,serializer):
+        assert_related_objects_accessible(self.request.user, serializer.validated_data)
         kwargs={self.creator_field:self.request.user} if self.creator_field else {}
         with transaction.atomic():
             obj=serializer.save(**kwargs)
             models.AuditLog.objects.create(user=self.request.user,action="CREATE",entity=self.entity or obj.__class__.__name__,entity_id=str(obj.pk),payload={"fields":list(serializer.validated_data)})
     def perform_update(self,serializer):
+        assert_related_objects_accessible(self.request.user, serializer.validated_data, serializer.instance)
         with transaction.atomic():
             obj=serializer.save()
             models.AuditLog.objects.create(user=self.request.user,action="UPDATE",entity=self.entity or obj.__class__.__name__,entity_id=str(obj.pk),payload={"fields":list(serializer.validated_data)})
@@ -90,6 +92,7 @@ class DrawingViewSet(AuditedViewSet):
     def get_queryset(self):
         return scope_to_user_projects(self.queryset, self.request.user, "level__building__project_id")
     def perform_create(self,s):
+        assert_related_objects_accessible(self.request.user, s.validated_data)
         f=s.validated_data["file"]
         with transaction.atomic():
             o=s.save(uploaded_by=self.request.user,original_filename=f.name,file_size=f.size)
@@ -102,6 +105,7 @@ class IssueViewSet(AuditedViewSet):
     def get_queryset(self):
         return scope_to_user_projects(self.queryset, self.request.user, "space__level__building__project_id")
     def perform_update(self,s):
+        assert_related_objects_accessible(self.request.user, s.validated_data, s.instance)
         old=s.instance.status
         with transaction.atomic():
             o=s.save()
@@ -133,6 +137,7 @@ class PhotoViewSet(AuditedViewSet):
             Q(space__level__building__project_id__in=ids)
         ).distinct()
     def perform_create(self,s):
+        assert_related_objects_accessible(self.request.user, s.validated_data)
         from io import BytesIO
         from PIL import Image, ImageOps
         from django.core.files.base import ContentFile
