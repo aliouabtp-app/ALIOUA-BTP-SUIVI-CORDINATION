@@ -148,12 +148,12 @@ class WorkPdfExportView(APIView):
         def rtl(value): return get_display(reshape(str(value)))
         if report_type=="tasks":
             title="تقرير المهام"
-            rows=Task.objects.select_related("space","assignee").order_by("due_date","name")
+            rows=scope_to_user_projects(Task.objects.select_related("space","assignee"), request.user, "space__level__building__project_id").order_by("due_date","name")
             filename="alioua-btp-tasks.pdf"
             values=lambda x:[x.name,x.space.name,x.status,f"{x.progress}%",x.due_date or "—"]
         elif report_type=="progress":
             title="تقرير تقدم المساحات"
-            rows=Progress.objects.select_related("space__level__building","updated_by").order_by("-updated_at")
+            rows=scope_to_user_projects(Progress.objects.select_related("space__level__building","updated_by"), request.user, "space__level__building__project_id").order_by("-updated_at")
             filename="alioua-btp-progress.pdf"
             values=lambda x:[x.space.name,x.space.level.name,f"{x.percent}%",x.note or "—",x.updated_at.strftime("%Y-%m-%d")]
         else:
