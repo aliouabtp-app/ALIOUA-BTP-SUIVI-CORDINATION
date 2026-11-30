@@ -1,4 +1,40 @@
+from django.contrib.auth.models import Group
+from django.db.models import Q
 from rest_framework.permissions import BasePermission, SAFE_METHODS
+
+PROJECT_GROUP_PREFIX = "abtp-project-"
+
+
+def project_group_name(project_id):
+    return f"{PROJECT_GROUP_PREFIX}{project_id}"
+
+
+def accessible_project_ids(user):
+    """المشروع الأقدم هو المشروع الحالي؛ المشاريع اللاحقة تتطلب عضوية صريحة."""
+    from .models import Project
+
+    if user.is_superuser or user.role == "ADMIN":
+        return None  # None تعني جميع المشاريع.
+    assigned = list(
+        Group.objects.filter(name__startswith=PROJECT_GROUP_PREFIX,
+                             user=user)
+        .values_list("name", flat=True)
+    )
+    ids = [name[len(PROJECT_GROUP_PREFIX):] for name in assigned]
+    current_id = Project.objects.order_by("created_at", "id").values_list("id", flat=True).first()
+    if current_id:
+        ids.append(str(current_id))
+    return ids
+
+
+def scope_to_user_projects(queryset, user, lookup):
+    ids = accessible_project_ids(user)
+    if ids is None:
+        return queryset
+    if not ids:
+        return queryset.none()
+    return queryset.filter(**{f"{lookup}__in": ids})
+
 
 class RolePermission(BasePermission):
     message = "ليست لديك الصلاحية اللازمة."
@@ -11,7 +47,6 @@ class RolePermission(BasePermission):
             return True
         if request.method in SAFE_METHODS:
             return True
-        # الحذف أخطر من الإنشاء والتعديل: يقتصر افتراضياً على المدير والمسير.
         if request.method == "DELETE":
             return user.role in getattr(view, "delete_roles", {"ADMIN", "MANAGER"})
         return user.role in getattr(view, "write_roles", set())
