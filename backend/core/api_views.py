@@ -67,36 +67,40 @@ class ProjectViewSet(AuditedViewSet):
             models.AuditLog.objects.create(user=self.request.user, action="CREATE",
                 entity="Project", entity_id=str(obj.pk), payload={"fields": list(serializer.validated_data)})
 class BuildingViewSet(AuditedViewSet):
-    queryset=models.Building.objects.select_related("project")
-    def get_queryset(self):
-        return scope_to_user_projects(models.Building.objects.select_related("project"), self.request.user, "project_id"); serializer_class=BuildingSerializer; write_roles={"ADMIN","MANAGER","ENGINEER"}
+    queryset=models.Building.objects.select_related("project"); serializer_class=BuildingSerializer; write_roles={"ADMIN","MANAGER","ENGINEER"}
     search_fields=["name"]; filterset_fields=["project"]
+    def get_queryset(self):
+        return scope_to_user_projects(self.queryset, self.request.user, "project_id")
+
 class LevelViewSet(AuditedViewSet):
-    queryset=models.Level.objects.select_related("building","building__project")
-    def get_queryset(self):
-        return scope_to_user_projects(models.Level.objects.select_related("building","building__project"), self.request.user, "building__project_id"); serializer_class=LevelSerializer; write_roles={"ADMIN","MANAGER","ENGINEER"}
+    queryset=models.Level.objects.select_related("building","building__project"); serializer_class=LevelSerializer; write_roles={"ADMIN","MANAGER","ENGINEER"}
     search_fields=["name"]; filterset_fields=["building"]
+    def get_queryset(self):
+        return scope_to_user_projects(self.queryset, self.request.user, "building__project_id")
+
 class SpaceViewSet(AuditedViewSet):
-    queryset=models.Space.objects.select_related("level","level__building")
-    def get_queryset(self):
-        return scope_to_user_projects(models.Space.objects.select_related("level","level__building"), self.request.user, "level__building__project_id"); serializer_class=SpaceSerializer; write_roles={"ADMIN","MANAGER","ENGINEER"}
+    queryset=models.Space.objects.select_related("level","level__building"); serializer_class=SpaceSerializer; write_roles={"ADMIN","MANAGER","ENGINEER"}
     search_fields=["name"]; filterset_fields=["level","space_type"]
-class DrawingViewSet(AuditedViewSet):
-    queryset=models.Drawing.objects.select_related("level","uploaded_by")
     def get_queryset(self):
-        return scope_to_user_projects(models.Drawing.objects.select_related("level","uploaded_by"), self.request.user, "level__building__project_id"); serializer_class=DrawingSerializer; write_roles={"ADMIN","MANAGER","ENGINEER"}; creator_field="uploaded_by"
+        return scope_to_user_projects(self.queryset, self.request.user, "level__building__project_id")
+
+class DrawingViewSet(AuditedViewSet):
+    queryset=models.Drawing.objects.select_related("level","uploaded_by"); serializer_class=DrawingSerializer; write_roles={"ADMIN","MANAGER","ENGINEER"}; creator_field="uploaded_by"
     search_fields=["title","original_filename"]; filterset_fields=["level","file_type"]
+    def get_queryset(self):
+        return scope_to_user_projects(self.queryset, self.request.user, "level__building__project_id")
     def perform_create(self,s):
         f=s.validated_data["file"]
         with transaction.atomic():
             o=s.save(uploaded_by=self.request.user,original_filename=f.name,file_size=f.size)
             models.AuditLog.objects.create(user=self.request.user,action="CREATE",entity="Drawing",entity_id=str(o.pk),payload={"filename":f.name})
+
 class IssueViewSet(AuditedViewSet):
-    queryset=models.Issue.objects.select_related("space","assignee","created_by","drawing")
-    def get_queryset(self):
-        return scope_to_user_projects(models.Issue.objects.select_related("space","assignee","created_by","drawing"), self.request.user, "space__level__building__project_id"); serializer_class=IssueSerializer
+    queryset=models.Issue.objects.select_related("space","assignee","created_by","drawing"); serializer_class=IssueSerializer
     write_roles={"ADMIN","MANAGER","ENGINEER","INSPECTOR"}; creator_field="created_by"
     search_fields=["title","description","space__name"]; filterset_fields=["status","priority","assignee","space"]; ordering_fields=["created_at","due_date","priority"]
+    def get_queryset(self):
+        return scope_to_user_projects(self.queryset, self.request.user, "space__level__building__project_id")
     def perform_update(self,s):
         old=s.instance.status
         with transaction.atomic():
@@ -105,37 +109,35 @@ class IssueViewSet(AuditedViewSet):
             elif o.status!="CLOSED": o.closed_at=None
             o.save(update_fields=["closed_at","updated_at"])
             models.AuditLog.objects.create(user=self.request.user,action="UPDATE",entity="Issue",entity_id=str(o.pk),payload={"fields":list(s.validated_data)})
+
 class TaskViewSet(AuditedViewSet):
-    queryset=models.Task.objects.select_related("space","assignee","created_by")
-    def get_queryset(self):
-        return scope_to_user_projects(models.Task.objects.select_related("space","assignee","created_by"), self.request.user, "space__level__building__project_id"); serializer_class=TaskSerializer
+    queryset=models.Task.objects.select_related("space","assignee","created_by"); serializer_class=TaskSerializer
     write_roles={"ADMIN","MANAGER","ENGINEER"}; creator_field="created_by"
     search_fields=["name","description","space__name"]; filterset_fields=["status","assignee","space"]; ordering_fields=["due_date","progress","created_at"]
+    def get_queryset(self):
+        return scope_to_user_projects(self.queryset, self.request.user, "space__level__building__project_id")
+
 class PhotoViewSet(AuditedViewSet):
     queryset=models.Photo.objects.select_related("issue","task","space","uploaded_by"); serializer_class=PhotoSerializer
+    write_roles={"ADMIN","MANAGER","ENGINEER","INSPECTOR"}; creator_field="uploaded_by"
+    filterset_fields=["issue","task","space"]
     def get_queryset(self):
         ids = accessible_project_ids(self.request.user)
-        qs = models.Photo.objects.select_related("issue","task","space","uploaded_by")
-        if ids is None:
-            return qs
-        if not ids:
-            return qs.none()
+        qs = self.queryset
+        if ids is None: return qs
+        if not ids: return qs.none()
         from django.db.models import Q
         return qs.filter(
             Q(issue__space__level__building__project_id__in=ids) |
             Q(task__space__level__building__project_id__in=ids) |
             Q(space__level__building__project_id__in=ids)
         ).distinct()
-    write_roles={"ADMIN","MANAGER","ENGINEER","INSPECTOR"}; creator_field="uploaded_by"
-    filterset_fields=["issue","task","space"]
     def perform_create(self,s):
         from io import BytesIO
         from PIL import Image, ImageOps
         from django.core.files.base import ContentFile
         original=s.validated_data["image"]
-        # ضغط الصورة وتصحيح اتجاهها قبل تخزينها لتقليل استهلاك مساحة الخادم.
-        img=ImageOps.exif_transpose(Image.open(original))
-        img.thumbnail((2000,2000))
+        img=ImageOps.exif_transpose(Image.open(original)); img.thumbnail((2000,2000))
         fmt=img.format or "JPEG"
         if fmt not in {"JPEG","PNG","WEBP"}: fmt="JPEG"
         if fmt=="JPEG" and img.mode not in {"RGB","L"}: img=img.convert("RGB")
@@ -148,12 +150,14 @@ class PhotoViewSet(AuditedViewSet):
         with transaction.atomic():
             o=s.save(uploaded_by=self.request.user,image=compressed,original_filename=original.name,file_size=compressed.size)
             models.AuditLog.objects.create(user=self.request.user,action="CREATE",entity="Photo",entity_id=str(o.pk),payload={"filename":original.name,"original_size":original.size,"stored_size":compressed.size})
+
 class ProgressViewSet(AuditedViewSet):
-    queryset=models.Progress.objects.select_related("space","updated_by")
-    def get_queryset(self):
-        return scope_to_user_projects(models.Progress.objects.select_related("space","updated_by"), self.request.user, "space__level__building__project_id"); serializer_class=ProgressSerializer
+    queryset=models.Progress.objects.select_related("space","updated_by"); serializer_class=ProgressSerializer
     write_roles={"ADMIN","MANAGER","ENGINEER"}; creator_field="updated_by"; http_method_names=["get","post","head","options"]
     filterset_fields=["space"]; ordering_fields=["updated_at","percent"]
+    def get_queryset(self):
+        return scope_to_user_projects(self.queryset, self.request.user, "space__level__building__project_id")
+
 class AuditLogViewSet(viewsets.ReadOnlyModelViewSet):
     queryset=models.AuditLog.objects.select_related("user"); serializer_class=AuditLogSerializer; permission_classes=[AdminOnlyPermission]
     filterset_fields=["action","entity","user"]; ordering_fields=["timestamp"]
