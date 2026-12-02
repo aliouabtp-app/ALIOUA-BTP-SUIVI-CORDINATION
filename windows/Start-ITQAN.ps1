@@ -24,7 +24,7 @@ if (-not (Test-Path $envFile)) {
   $secret = ([BitConverter]::ToString($bytes) -replace "-", "").ToLowerInvariant()
   $content = Get-Content $envFile -Raw
   $content = $content.Replace("replace-with-a-random-secret-at-least-50-characters", $secret)
-  Set-Content -Path $envFile -Value $content -Encoding utf8
+  [System.IO.File]::WriteAllText($envFile, $content, (New-Object System.Text.UTF8Encoding($false)))
 }
 # حدّث أسماء المضيفين تلقائياً بعنوان الحاسوب داخل الشبكة حتى تقبل Django اتصالات الهواتف.
 $ips = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
@@ -39,7 +39,7 @@ $envLines = $envLines | ForEach-Object {
   elseif ($_ -match "^CORS_ALLOWED_ORIGINS=") { "CORS_ALLOWED_ORIGINS=$originList" }
   else { $_ }
 }
-Set-Content -Path $envFile -Value $envLines -Encoding utf8
+[System.IO.File]::WriteAllLines($envFile, [string[]]$envLines, (New-Object System.Text.UTF8Encoding($false)))
 New-Item -ItemType Directory -Force -Path (Join-Path $backend "data"),(Join-Path $backend "media") | Out-Null
 Write-Host "تطبيق ترحيلات قاعدة البيانات دون حذف البيانات..." -ForegroundColor Cyan
 Push-Location $backend
