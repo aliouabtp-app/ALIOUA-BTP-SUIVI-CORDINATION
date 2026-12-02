@@ -28,7 +28,7 @@ if (-not (Test-Path $envFile)) {
 }
 # حدّث أسماء المضيفين تلقائياً بعنوان الحاسوب داخل الشبكة حتى تقبل Django اتصالات الهواتف.
 $ips = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
-  Where-Object { $_.IPAddress -match "^(10\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[0-1])\\.)" } |
+  Where-Object { $_.IPAddress -match "^(10\.|192\.168\.|172\.(1[6-9]|2[0-9]|3[0-1])\.)" } |
   Select-Object -ExpandProperty IPAddress -Unique
 if (-not $ips) { Fail "لم أستطع تحديد عنوان الشبكة المحلية. تأكد من اتصال الحاسوب بشبكة Wi-Fi أو Ethernet." }
 $hostList = (@("127.0.0.1","localhost") + @($ips)) -join ","
