@@ -18,11 +18,28 @@ if ($LASTEXITCODE -ne 0) { Fail "فشل تثبيت مكتبات Backend." }
 $envFile = Join-Path $backend ".env"
 if (-not (Test-Path $envFile)) {
   Copy-Item (Join-Path $backend ".env.example") $envFile
-  $secret = -join ((1..48 | ForEach-Object { "{0:x2}" -f (Get-Random -Minimum 0 -Maximum 256) }))
+  $bytes = New-Object byte[] 32
+  $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+  $rng.GetBytes($bytes)
+  $secret = ([BitConverter]::ToString($bytes) -replace "-", "").ToLowerInvariant()
   $content = Get-Content $envFile -Raw
   $content = $content.Replace("replace-with-a-random-secret-at-least-50-characters", $secret)
   Set-Content -Path $envFile -Value $content -Encoding utf8
 }
+# حدّث أسماء المضيفين تلقائياً بعنوان الحاسوب داخل الشبكة حتى تقبل Django اتصالات الهواتف.
+$ips = Get-NetIPAddress -AddressFamily IPv4 -ErrorAction SilentlyContinue |
+  Where-Object { $_.IPAddress -match "^(10\\.|192\\.168\\.|172\\.(1[6-9]|2[0-9]|3[0-1])\\.)" } |
+  Select-Object -ExpandProperty IPAddress -Unique
+if (-not $ips) { Fail "لم أستطع تحديد عنوان الشبكة المحلية. تأكد من اتصال الحاسوب بشبكة Wi-Fi أو Ethernet." }
+$hostList = (@("127.0.0.1","localhost") + @($ips)) -join ","
+$originList = (@("http://localhost:5173") + @($ips | ForEach-Object { "http://" + $_ + ":5173" })) -join ","
+$envLines = Get-Content $envFile
+$envLines = $envLines | ForEach-Object {
+  if ($_ -match "^DJANGO_ALLOWED_HOSTS=") { "DJANGO_ALLOWED_HOSTS=$hostList" }
+  elseif ($_ -match "^CORS_ALLOWED_ORIGINS=") { "CORS_ALLOWED_ORIGINS=$originList" }
+  else { $_ }
+}
+Set-Content -Path $envFile -Value $envLines -Encoding utf8
 New-Item -ItemType Directory -Force -Path (Join-Path $backend "data"),(Join-Path $backend "media") | Out-Null
 Write-Host "تطبيق ترحيلات قاعدة البيانات دون حذف البيانات..." -ForegroundColor Cyan
 Push-Location $backend
