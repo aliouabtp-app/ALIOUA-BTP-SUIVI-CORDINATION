@@ -22,6 +22,7 @@ urlpatterns=[
  path("api/reports/issues.xlsx",IssueExcelExportView.as_view()),path("api/reports/issues.pdf",IssuePdfExportView.as_view()),
  path("api/reports/<str:report_type>.xlsx",WorkExcelExportView.as_view()),path("api/reports/<str:report_type>.pdf",WorkPdfExportView.as_view()),
  path("api/spaces/<uuid:space_id>/qr/",SpaceQrView.as_view()),
+ path("api/projects/<uuid:project_id>/members/",ProjectMembersView.as_view()),
  path("api/models3d/generate/",DxfModelGenerateView.as_view()),
  path("api/",include(router.urls)),path("api/schema/",SpectacularAPIView.as_view(),name="schema"),
  path("api/docs/",SpectacularSwaggerView.as_view(url_name="schema"),name="swagger-ui"),
