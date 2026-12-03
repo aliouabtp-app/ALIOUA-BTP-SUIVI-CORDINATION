@@ -9,4 +9,5 @@ RUN apt-get update && apt-get install -y --no-install-recommends fonts-dejavu-co
     && pip install --no-cache-dir -r requirements.txt
 COPY . .
 EXPOSE 8000
-CMD ["sh","-c","python manage.py makemigrations core && python manage.py migrate --noinput && python manage.py runserver 0.0.0.0:8000"]
+# لا ننشئ migrations تلقائياً عند التشغيل؛ تُدار migrations من ملفات المشروع.
+CMD ["sh","-c","python manage.py migrate --noinput && gunicorn config.wsgi:application --bind 0.0.0.0:8000 --workers 2 --threads 4 --timeout 120"]
