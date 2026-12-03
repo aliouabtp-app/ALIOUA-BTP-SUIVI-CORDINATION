@@ -1,6 +1,7 @@
 import os
 from pathlib import Path
 from datetime import timedelta
+from urllib.parse import urlparse, parse_qs, unquote
 from dotenv import load_dotenv
 from core.version import APP_VERSION
 
@@ -12,13 +13,16 @@ if len(SECRET_KEY) < 50:
     raise RuntimeError("DJANGO_SECRET_KEY must be set to at least 50 characters.")
 DEBUG = os.getenv("DJANGO_DEBUG", "0") == "1"
 ALLOWED_HOSTS = [x.strip() for x in os.getenv("DJANGO_ALLOWED_HOSTS", "127.0.0.1,localhost").split(",") if x.strip()]
+
 INSTALLED_APPS = [
     "django.contrib.admin", "django.contrib.auth", "django.contrib.contenttypes",
     "django.contrib.sessions", "django.contrib.messages", "django.contrib.staticfiles",
-    "corsheaders", "rest_framework", "django_filters", "drf_spectacular", "core",
+    "corsheaders", "rest_framework", "django_filters", "drf_spectacular", "storages", "core",
 ]
 MIDDLEWARE = [
-    "django.middleware.security.SecurityMiddleware", "corsheaders.middleware.CorsMiddleware",
+    "django.middleware.security.SecurityMiddleware",
+    "whitenoise.middleware.WhiteNoiseMiddleware",
+    "corsheaders.middleware.CorsMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware", "django.middleware.common.CommonMiddleware",
     "django.middleware.csrf.CsrfViewMiddleware", "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware", "django.middleware.clickjacking.XFrameOptionsMiddleware",
@@ -33,9 +37,29 @@ TEMPLATES = [{
 }]
 WSGI_APPLICATION = "config.wsgi.application"
 ASGI_APPLICATION = "config.asgi.application"
+
+# محلياً نحتفظ بـ SQLite؛ في الاستضافة نستخدم PostgreSQL عبر DATABASE_URL.
 DATA_DIR = BASE_DIR / "data"
 DATA_DIR.mkdir(exist_ok=True)
-DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": DATA_DIR / "db.sqlite3"}}
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
+if DATABASE_URL:
+    parsed_db = urlparse(DATABASE_URL)
+    if parsed_db.scheme not in ("postgres", "postgresql"):
+        raise RuntimeError("DATABASE_URL must be a PostgreSQL connection URL.")
+    db_options = parse_qs(parsed_db.query)
+    DATABASES = {"default": {
+        "ENGINE": "django.db.backends.postgresql",
+        "NAME": unquote(parsed_db.path.lstrip("/")),
+        "USER": unquote(parsed_db.username or ""),
+        "PASSWORD": unquote(parsed_db.password or ""),
+        "HOST": parsed_db.hostname or "",
+        "PORT": str(parsed_db.port or 5432),
+        "CONN_MAX_AGE": 60,
+        "OPTIONS": {"sslmode": db_options.get("sslmode", ["require"])[0]},
+    }}
+else:
+    DATABASES = {"default": {"ENGINE": "django.db.backends.sqlite3", "NAME": DATA_DIR / "db.sqlite3"}}
+
 AUTH_USER_MODEL = "core.User"
 AUTH_PASSWORD_VALIDATORS = [
     {"NAME": "django.contrib.auth.password_validation.UserAttributeSimilarityValidator"},
@@ -52,6 +76,40 @@ STATIC_ROOT = BASE_DIR / "staticfiles"
 MEDIA_URL = "media/"
 MEDIA_ROOT = BASE_DIR / "media"
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
+
+# ملفات الصور والمخططات تبقى محلية أثناء التطوير، وتنتقل إلى Supabase S3 عند ضبط متغيراته.
+S3_ENDPOINT = os.getenv("SUPABASE_S3_ENDPOINT", "").strip()
+S3_BUCKET = os.getenv("SUPABASE_S3_BUCKET", "").strip()
+S3_ACCESS_KEY = os.getenv("SUPABASE_S3_ACCESS_KEY_ID", "").strip()
+S3_SECRET_KEY = os.getenv("SUPABASE_S3_SECRET_ACCESS_KEY", "").strip()
+S3_REGION = os.getenv("SUPABASE_S3_REGION", "").strip()
+s3_values = (S3_ENDPOINT, S3_BUCKET, S3_ACCESS_KEY, S3_SECRET_KEY, S3_REGION)
+if any(s3_values) and not all(s3_values):
+    raise RuntimeError("Supabase S3 storage requires endpoint, bucket, access key, secret key and region.")
+if all(s3_values):
+    default_storage = {
+        "BACKEND": "storages.backends.s3.S3Storage",
+        "OPTIONS": {
+            "bucket_name": S3_BUCKET,
+            "endpoint_url": S3_ENDPOINT,
+            "access_key": S3_ACCESS_KEY,
+            "secret_key": S3_SECRET_KEY,
+            "region_name": S3_REGION,
+            "addressing_style": "path",
+            "signature_version": "s3v4",
+            "querystring_auth": True,
+            "querystring_expire": 3600,
+            "file_overwrite": False,
+            "default_acl": None,
+        },
+    }
+else:
+    default_storage = {"BACKEND": "django.core.files.storage.FileSystemStorage"}
+STORAGES = {
+    "default": default_storage,
+    "staticfiles": {"BACKEND": "whitenoise.storage.CompressedManifestStaticFilesStorage"},
+}
+
 CORS_ALLOWED_ORIGINS = [x.strip() for x in os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:5173").split(",") if x.strip()]
 REST_FRAMEWORK = {
     "DEFAULT_AUTHENTICATION_CLASSES": ["rest_framework_simplejwt.authentication.JWTAuthentication"],
@@ -68,3 +126,4 @@ if not DEBUG:
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     X_FRAME_OPTIONS = "DENY"
+    SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
