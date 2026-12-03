@@ -7,7 +7,7 @@ from unittest.mock import patch
 from django.conf import settings
 from django.test import SimpleTestCase, TestCase
 from rest_framework.test import APIClient
-from .models import User,Project,Building,Level,Space,Issue,Task,Progress,AuditLog
+from .models import User,Project,Building,Level,Space,Drawing,Issue,Task,Photo,Progress,AuditLog
 from .version import APP_VERSION, clean_commit, clean_build_date
 
 class ApiFoundationTests(TestCase):
@@ -257,6 +257,55 @@ class ProjectAccessPolicyTests(TestCase):
         self.assertEqual(response.status_code, 200)
         titles = [item["title"] for item in response.data["results"]]
         self.assertNotIn("Private future issue", titles)
+
+    def test_unassigned_project_resources_are_hidden_by_list_and_detail_endpoints(self):
+        # نُنشئ سجلات مرتبطة بمشروع ثانٍ للتأكد من أن كل endpoint يحترم عزل المشاريع.
+        drawing = Drawing.objects.create(
+            level=self.future_space.level,
+            title="Private plan",
+            file=SimpleUploadedFile("private-plan.pdf", b"%PDF-1.4 test", content_type="application/pdf"),
+            file_type="PDF",
+            uploaded_by=self.admin,
+        )
+        issue = Issue.objects.create(
+            space=self.future_space, title="Private issue", created_by=self.admin, drawing=drawing
+        )
+        task = Task.objects.create(
+            space=self.future_space, name="Private task", created_by=self.admin
+        )
+        photo = Photo.objects.create(
+            issue=issue,
+            image=SimpleUploadedFile("private-photo.jpg", b"test-image", content_type="image/jpeg"),
+            uploaded_by=self.admin,
+        )
+        progress = Progress.objects.create(
+            space=self.future_space, percent=25, updated_by=self.admin
+        )
+        resources = [
+            ("buildings", Building.objects.filter(project=self.future).first()),
+            ("levels", self.future_space.level),
+            ("spaces", self.future_space),
+            ("drawings", drawing),
+            ("issues", issue),
+            ("tasks", task),
+            ("photos", photo),
+            ("progress", progress),
+        ]
+
+        self.client.force_authenticate(self.viewer)
+        for endpoint, obj in resources:
+            with self.subTest(endpoint=endpoint):
+                listing = self.client.get(f"/api/{endpoint}/")
+                self.assertEqual(listing.status_code, 200)
+                payload = listing.data.get("results", listing.data)
+                visible_ids = {str(item["id"]) for item in payload}
+                self.assertNotIn(str(obj.pk), visible_ids)
+                detail = self.client.get(f"/api/{endpoint}/{obj.pk}/")
+                self.assertEqual(detail.status_code, 404)
+
+        # QR رمز المساحة مورد خاص أيضاً، ولا يجب أن يكشفه endpoint منفصل.
+        qr = self.client.get(f"/api/spaces/{self.future_space.pk}/qr/")
+        self.assertEqual(qr.status_code, 404)
 
     def test_cross_project_issue_creation_is_rejected(self):
         self.client.force_authenticate(self.inspector)
