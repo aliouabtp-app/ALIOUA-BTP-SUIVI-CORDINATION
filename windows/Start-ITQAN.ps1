@@ -41,6 +41,20 @@ $envLines = $envLines | ForEach-Object {
 }
 [System.IO.File]::WriteAllLines($envFile, [string[]]$envLines, (New-Object System.Text.UTF8Encoding($false)))
 New-Item -ItemType Directory -Force -Path (Join-Path $backend "data"),(Join-Path $backend "media") | Out-Null
+# نسخة احتياطية تلقائية قبل أي ترحيل، وتشمل قاعدة البيانات والصور فقط.
+$dataDir = Join-Path $backend "data"
+$mediaDir = Join-Path $backend "media"
+$backupItems = @($dataDir, $mediaDir) | Where-Object { Test-Path $_ }
+$hasBackupData = @($backupItems | ForEach-Object { Get-ChildItem $_ -Force -ErrorAction SilentlyContinue } | Where-Object { $_ }).Count -gt 0
+if ($hasBackupData) {
+  $backupDir = Join-Path $root "backups"
+  New-Item -ItemType Directory -Force -Path $backupDir | Out-Null
+  $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+  $backupFile = Join-Path $backupDir ("itqan-before-start-" + $stamp + ".zip")
+  Compress-Archive -Path $backupItems -DestinationPath $backupFile -CompressionLevel Optimal
+  if (-not (Test-Path $backupFile)) { Fail "لم يتم إنشاء النسخة الاحتياطية؛ أوقفنا التشغيل لحماية البيانات." }
+  Write-Host ("تم حفظ نسخة احتياطية: " + $backupFile) -ForegroundColor Green
+}
 Write-Host "تطبيق ترحيلات قاعدة البيانات دون حذف البيانات..." -ForegroundColor Cyan
 Push-Location $backend
 try { & $venvPython manage.py migrate; if ($LASTEXITCODE -ne 0) { Fail "فشلت ترحيلات قاعدة البيانات. لم يتم حذف أي بيانات." } } finally { Pop-Location }
