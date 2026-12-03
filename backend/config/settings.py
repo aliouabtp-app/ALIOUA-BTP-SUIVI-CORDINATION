@@ -65,6 +65,44 @@ STATIC_URL = "static/"
 STATIC_ROOT = BASE_DIR / "staticfiles"
 MEDIA_URL = "media/"
 MEDIA_ROOT = BASE_DIR / "media"
+
+# التخزين المحلي يبقى الافتراضي. عند ضبط متغيرات S3 نستخدم حاوية خاصة
+# وروابط تنزيل موقعة قصيرة العمر؛ لا نضع مفاتيح التخزين في الواجهة أو التطبيق.
+ITQAN_S3_ENV = {
+    "endpoint": os.getenv("ITQAN_S3_ENDPOINT", "").strip(),
+    "region": os.getenv("ITQAN_S3_REGION", "").strip(),
+    "bucket": os.getenv("ITQAN_S3_BUCKET", "").strip(),
+    "access_key": os.getenv("ITQAN_S3_ACCESS_KEY_ID", "").strip(),
+    "secret_key": os.getenv("ITQAN_S3_SECRET_ACCESS_KEY", "").strip(),
+}
+ITQAN_S3_CONFIGURED = any(ITQAN_S3_ENV.values())
+if ITQAN_S3_CONFIGURED and not all(ITQAN_S3_ENV.values()):
+    raise RuntimeError("Supabase S3 storage requires endpoint, region, bucket, access key and secret key.")
+
+if ITQAN_S3_CONFIGURED:
+    # Supabase S3 يحتاج Path-style وAWS Signature V4 حسب وثائقه الرسمية.
+    AWS_S3_ENDPOINT_URL = ITQAN_S3_ENV["endpoint"]
+    AWS_S3_REGION_NAME = ITQAN_S3_ENV["region"]
+    AWS_STORAGE_BUCKET_NAME = ITQAN_S3_ENV["bucket"]
+    AWS_ACCESS_KEY_ID = ITQAN_S3_ENV["access_key"]
+    AWS_SECRET_ACCESS_KEY = ITQAN_S3_ENV["secret_key"]
+    AWS_S3_ADDRESSING_STYLE = "path"
+    AWS_S3_SIGNATURE_VERSION = "s3v4"
+    AWS_S3_FILE_OVERWRITE = False
+    AWS_DEFAULT_ACL = None
+    AWS_QUERYSTRING_AUTH = True
+    AWS_QUERYSTRING_EXPIRE = 900
+    AWS_S3_OBJECT_PARAMETERS = {"CacheControl": "private, max-age=0, no-store"}
+    STORAGES = {
+        "default": {"BACKEND": "storages.backends.s3.S3Storage"},
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    }
+else:
+    # التطوير المحلي يعمل دون أي حساب سحابي أو مفاتيح.
+    STORAGES = {
+        "default": {"BACKEND": "django.core.files.storage.FileSystemStorage"},
+        "staticfiles": {"BACKEND": "django.contrib.staticfiles.storage.StaticFilesStorage"},
+    }
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 CORS_ALLOWED_ORIGINS = [x.strip() for x in os.getenv("CORS_ALLOWED_ORIGINS", "http://localhost:5173").split(",") if x.strip()]
 REST_FRAMEWORK = {
