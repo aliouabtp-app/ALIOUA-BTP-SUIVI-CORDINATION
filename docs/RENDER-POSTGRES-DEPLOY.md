@@ -34,6 +34,8 @@
 2. احتفظ بنسخة احتياطية من SQLite الحالية قبل أي ترحيل. لا تضع النسخة في Git ولا تشارك رابط الاتصال.
 3. من Render اختر **New → Blueprint** واربط المستودع؛ سيقرأ `render.yaml`.
 4. اضبط `DATABASE_URL` و`CORS_ALLOWED_ORIGINS`، ثم متغيرات التخزين الخمسة أعلاه إذا أنشأت bucket.
+5. اترك `DJANGO_SECURE_SSL_REDIRECT=1` (الافتراضي عند وجود DATABASE_URL). يثق Django في `X-Forwarded-Proto` التي يرسلها Render، فيتعرف على اتصال HTTPS الأصلي دون حلقة إعادة توجيه.
+6. اترك `DJANGO_SECURE_HSTS_SECONDS=0` في البداية. بعد اختبار النطاق HTTPS بالكامل، يمكن ضبطه إلى `31536000`؛ لا تفعّل includeSubDomains أو preload إلا إذا كانت كل النطاقات الفرعية HTTPS بشكل دائم.
 5. لا تشغّل `seed_demo` في قاعدة بيانات الإنترنت قبل مراجعة الحسابات وكلمات المرور.
 6. اختبر `/api/health/`، ثم تسجيل الدخول والصلاحيات ورفع صورة وPDF.
 
