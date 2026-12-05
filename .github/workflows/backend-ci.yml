@@ -62,6 +62,8 @@ jobs:
 
   mobile:
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
     defaults:
       run:
         working-directory: mobile
@@ -104,7 +106,6 @@ jobs:
           from pathlib import Path
           import re
 
-          # توافق Android Gradle Plugin مع مكتبات الكاميرا الحديثة
           settings = Path("android/settings.gradle")
           lines = settings.read_text().splitlines()
           for i, line in enumerate(lines):
@@ -118,14 +119,12 @@ jobs:
           content = app.read_text()
           content = re.sub(r'compileSdk = flutter.compileSdkVersion', 'compileSdk = 36', content)
           content = re.sub(r'compileSdkVersion flutter.compileSdkVersion', 'compileSdkVersion 36', content)
-          # الكاميرا الحديثة تتطلب Android 6.0 (API 23) على الأقل
           content = re.sub(r'minSdk = flutter.minSdkVersion', 'minSdk = 23', content)
           content = re.sub(r'minSdkVersion flutter.minSdkVersion', 'minSdkVersion 23', content)
           content = re.sub(r'ndkVersion = flutter.ndkVersion', 'ndkVersion = "26.1.10909125"', content)
           app.write_text(content)
 
           wrapper = Path("android/gradle/wrapper/gradle-wrapper.properties")
-          # كتابة ملف Gradle Wrapper بسطر صحيح واحد
           wrapper.write_text("distributionUrl=https\\://services.gradle.org/distributions/gradle-8.7-all.zip\n")
           print("Android Gradle Plugin 8.6.1, Kotlin 2.1.0, compileSdk 36, Gradle 8.7")
           PY
@@ -138,3 +137,16 @@ jobs:
           path: mobile/build/app/outputs/flutter-apk/app-release.apk
           if-no-files-found: error
           retention-days: 30
+      - name: Create a permanent GitHub Release with the APK (main only)
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: apk-${{ github.run_number }}
+          name: "إتقان ALIOUA BTP — Android #${{ github.run_number }}"
+          body: |
+            بناء تلقائي من commit `${{ github.sha }}`.
+            نسخة MVP قيد التطوير والاختبار — راجع README.md وdocs/IMPLEMENTATION_PLAN.md قبل أي استخدام فعلي في موقع حقيقي.
+            لتثبيت الملف على هاتف Android: نزّل app-release.apk أدناه، ثم فعّل "السماح بالتثبيت من مصادر غير معروفة" لمتصفحك أو تطبيق الملفات عند فتحه.
+          files: mobile/build/app/outputs/flutter-apk/app-release.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
